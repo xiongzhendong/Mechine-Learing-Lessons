@@ -1,0 +1,106 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import time
+from sklearn.preprocessing import StandardScaler
+from sklearn.decomposition import PCA
+from sklearn.model_selection import train_test_split
+from sklearn.svm import SVC
+from sklearn.datasets import fetch_openml
+
+# ==================== 1. 加载并预处理数据 ====================
+# 加载 MNIST 数据集
+mnist = fetch_openml('mnist_784', version=1, parser='auto')
+x_train_all = mnist.data.astype(np.float64)
+y_train_all = mnist.target.astype(np.int64)
+
+# 筛选每类 100 个样本（从训练集中取）
+selected_x = []
+selected_y = []
+for digit in range(10):
+    idx = np.where(y_train_all == digit)[0][:100]
+    selected_x.extend(x_train_all[idx])
+    selected_y.extend(y_train_all[idx])
+
+# 转为 numpy 数组并展平
+X = np.array(selected_x).reshape(1000, 784)
+y = np.array(selected_y)
+
+# 划分训练集与测试集
+X_train, X_test, y_train, y_test = train_test_split(
+    X, y, test_size=0.3, random_state=42
+)
+
+# 标准化（均值=0，方差=1）
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
+
+print("数据集形状：")
+print("训练集:", X_train_scaled.shape)
+print("测试集:", X_test_scaled.shape)
+
+# ==================== 2. PCA 降维与方差分析 ====================
+# 计算前20主成分的方差贡献率
+pca_20 = PCA(n_components=20, random_state=42)
+pca_20.fit_transform(X_train_scaled)
+cumulative_variance = np.cumsum(pca_20.explained_variance_ratio_)
+
+# 找到保留 95% 方差所需的主成分数
+n_components_95 = np.argmax(cumulative_variance >= 0.95) + 1
+print(f"\n保留 95% 方差所需主成分数: {n_components_95}")
+
+# 绘制累计方差贡献率曲线
+plt.figure(figsize=(10, 6))
+plt.plot(range(1, len(cumulative_variance) + 1), cumulative_variance, 'b-')
+plt.axhline(y=0.95, color='r', linestyle='--', label=f'95% 方差线 (n={n_components_95})')
+plt.axvline(x=n_components_95, color='g', linestyle=':')
+plt.xlabel('主成分数量')
+plt.ylabel('累计方差贡献率')
+plt.title('PCA 累计方差贡献率曲线 (MNIST)')
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.show()
+
+# ==================== 3. 降维可视化（2D） ====================
+pca_2 = PCA(n_components=2, random_state=42)
+X_train_pca_2 = pca_2.fit_transform(X_train_scaled)
+
+plt.figure(figsize=(12, 8))
+colors = plt.cm.Set3(np.linspace(0, 1, 10))
+for digit in range(10):
+    mask = (y_train == digit)
+    plt.scatter(
+        X_train_pca_2[mask, 0], X_train_pca_2[mask, 1],
+        c=[colors[digit]], label=f'数字 {digit}', alpha=0.7, s=50
+    )
+plt.xlabel(f'主成分1 (贡献率: {pca_2.explained_variance_ratio_[0]:.4f})')
+plt.ylabel(f'主成分2 (贡献率: {pca_2.explained_variance_ratio_[1]:.4f})')
+plt.title('MNIST PCA 降维至 2D 可视化')
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.show()
+
+# ==================== 4. 分类性能对比（SVM） ====================
+# 原始数据（784维）训练 SVM
+start_time_original = time.time()
+svm_original = SVC(kernel='rbf', random_state=42)
+svm_original.fit(X_train_scaled, y_train)
+train_time_original = time.time() - start_time_original
+acc_original = svm_original.score(X_test_scaled, y_test)
+
+# PCA 降维数据（保留 95% 方差）训练 SVM
+pca_95 = PCA(n_components=0.95, random_state=42)
+X_train_pca_95 = pca_95.fit_transform(X_train_scaled)
+X_test_pca_95 = pca_95.transform(X_test_scaled)
+
+start_time_pca = time.time()
+svm_pca = SVC(kernel='rbf', random_state=42)
+svm_pca.fit(X_train_pca_95, y_train)
+train_time_pca = time.time() - start_time_pca
+acc_pca = svm_pca.score(X_test_pca_95, y_test)
+
+# 输出对比结果
+print("\n分类性能对比:")
+print(f"原始数据 (784维) 准确率: {acc_original:.4f}，训练时间: {train_time_original:.4f}秒")
+print(f"PCA降维数据 ({pca_95.n_components_}维) 准确率: {acc_pca:.4f}，训练时间: {train_time_pca:.4f}秒")
+print(f"维度压缩率: {(1 - pca_95.n_components_/784)*100:.2f}%")
